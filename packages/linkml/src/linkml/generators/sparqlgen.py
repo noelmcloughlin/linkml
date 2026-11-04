@@ -112,14 +112,24 @@ def query_prefixes(schemaview: SchemaView) -> dict[str, Prefix]:
 
     A query can name a class or slot from any imported schema, so the prefixes of every import are
     included. When two schemas give a prefix different IRIs, the importing schema replaces the one it
-    imports. The queries themselves use ``rdf`` and ``linkml``, so those two are added when no schema
+    imports. A warning names that prefix, because any term of the other schema that uses it gets the
+    wrong IRI. The queries themselves use ``rdf`` and ``linkml``, so those two are added when no schema
     declares them.
     """
     prefixes = {}
     # An import comes before the schema that imports it, so this starts at the schema given to the generator.
     for schema in reversed(schemaview.all_schema()):
         for name, prefix in schema.prefixes.items():
-            prefixes.setdefault(name, prefix)
+            kept = prefixes.setdefault(name, prefix)
+            if kept.prefix_reference != prefix.prefix_reference:
+                logger.warning(
+                    "Prefix %s is %s in schema %s, but the queries use %s. "
+                    "Any term of that schema that uses this prefix will point at the wrong IRI.",
+                    name,
+                    prefix.prefix_reference,
+                    schema.name,
+                    kept.prefix_reference,
+                )
     prefixes.setdefault("rdf", Prefix("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"))
     prefixes.setdefault("linkml", Prefix("linkml", "https://w3id.org/linkml/"))
     return prefixes

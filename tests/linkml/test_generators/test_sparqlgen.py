@@ -671,3 +671,21 @@ def test_sparqlgen_keeps_the_rdf_prefix_when_a_schema_gives_its_iri_another_name
     assert set(queries) == {"CHECK_permitted_A", "CHECK_required_A_x"}
     for query in queries.values():
         prepareQuery(query)
+
+
+def test_sparqlgen_warns_when_two_schemas_give_one_prefix_different_iris(tmp_path, caplog):
+    """A prefix with two IRIs is named in a warning, and a prefix that agrees across schemas is not."""
+    base = _SPARQLGEN_BASE_WITH_OWN_PREFIX.replace(
+        "  b: https://example.org/b/\n",
+        "  b: https://example.org/b/\n  m: https://example.org/other/\n",
+    )
+    main, _ = _write_schemas(tmp_path, base=base)
+
+    with caplog.at_level("WARNING", logger="linkml.generators.sparqlgen"):
+        SparqlGenerator(str(main))
+
+    messages = [record.getMessage() for record in caplog.records if record.name == "linkml.generators.sparqlgen"]
+    assert len(messages) == 1
+    assert messages[0].startswith(
+        "Prefix m is https://example.org/other/ in schema base, but the queries use https://example.org/m/."
+    )
