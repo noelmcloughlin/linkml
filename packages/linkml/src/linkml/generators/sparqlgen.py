@@ -108,27 +108,36 @@ x = """
 
 
 def query_prefixes(schemaview: SchemaView) -> dict[str, Prefix]:
-    """Return the prefixes that the queries declare.
+    """Return the prefixes that a class or slot URI can use.
 
-    A query can name a class or slot from any imported schema, even when no query is written for
-    that class, so the prefixes of every imported schema are included. When two schemas declare the
-    same prefix, the schema given to the generator comes first, and then the order of the imports.
-
-    An IRI is declared under one name only, because rdflib forgets the earlier of two names for the
-    same IRI and then refuses a query that uses it. ``query_term`` writes a term that uses a name
-    left out here as a full IRI.
+    A query can name a class or slot from any imported schema, so the prefixes of every import are
+    included. When two schemas give a prefix different IRIs, the importing schema replaces the one it
+    imports. The queries themselves use ``rdf`` and ``linkml``, so those two are added when no schema
+    declares them.
     """
     prefixes = {}
-    for schema in (schemaview.schema, *schemaview.all_schema()):
+    # An import comes before the schema that imports it, so this starts at the schema given to the generator.
+    for schema in reversed(schemaview.all_schema()):
         for name, prefix in schema.prefixes.items():
-            if prefix.prefix_reference not in {declared.prefix_reference for declared in prefixes.values()}:
-                prefixes.setdefault(name, prefix)
+            prefixes.setdefault(name, prefix)
     prefixes.setdefault("rdf", Prefix("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"))
     prefixes.setdefault("linkml", Prefix("linkml", "https://w3id.org/linkml/"))
     return prefixes
 
 
-def query_term(schemaview: SchemaView, prefixes: dict[str, Prefix], uri: str) -> str:
+def declared_prefixes(prefixes: dict[str, Prefix]) -> dict[str, Prefix]:
+    """Return the prefixes that the queries declare, with one name for each IRI.
+
+    rdflib forgets the earlier of two names for the same IRI and then refuses a query that uses it.
+    The first name is kept, except that ``rdf`` and ``linkml`` always are, because the queries use them.
+    """
+    names = {prefixes[name].prefix_reference: name for name in ("rdf", "linkml")}
+    for name, prefix in prefixes.items():
+        names.setdefault(prefix.prefix_reference, name)
+    return {name: prefix for name, prefix in prefixes.items() if names[prefix.prefix_reference] == name}
+
+
+def query_term(schemaview: SchemaView, prefixes: dict[str, Prefix], declared: dict[str, Prefix], uri: str) -> str:
     r"""Write the URI or CURIE of a class or slot as a term of a query.
 
     A CURIE stays as it is when the queries declare its prefix and SPARQL accepts its local name.
@@ -138,16 +147,20 @@ def query_term(schemaview: SchemaView, prefixes: dict[str, Prefix], uri: str) ->
 
     >>> view = SchemaView("id: https://example.org/s\nname: s\nprefixes:\n  ex: https://example.org/\n")
     >>> prefixes = query_prefixes(view)
-    >>> query_term(view, prefixes, "ex:name")
+    >>> declared = declared_prefixes(prefixes)
+    >>> query_term(view, prefixes, declared, "ex:name")
     'ex:name'
-    >>> query_term(view, prefixes, "ex:a/b")
+    >>> query_term(view, prefixes, declared, "ex:a/b")
     '<https://example.org/a/b>'
-    >>> query_term(view, prefixes, "https://schema.org/name")
+    >>> query_term(view, prefixes, declared, "https://schema.org/name")
     '<https://schema.org/name>'
     """
     prefix, separator, local_name = uri.partition(":")
-    if separator and prefix in prefixes and SPARQL_LOCAL_NAME.fullmatch(local_name):
+    if separator and prefix in declared and SPARQL_LOCAL_NAME.fullmatch(local_name):
         return uri
+    if separator and prefix in prefixes:
+        # Not expand_curie, which lets the prefix of an import replace that of the importing schema
+        return f"<{prefixes[prefix].prefix_reference}{local_name}>"
     return f"<{schemaview.expand_curie(uri)}>"
 
 
@@ -208,10 +221,11 @@ class SparqlGenerator(Generator):
         else:
             limit = ""
         prefixes = query_prefixes(self.schemaview)
+        declared = declared_prefixes(prefixes)
         sparql = template_obj.render(
             schema_view=self.schemaview,
-            prefixes=prefixes,
-            term=partial(query_term, self.schemaview, prefixes),
+            prefixes=declared,
+            term=partial(query_term, self.schemaview, prefixes, declared),
             slot_uri=slot_uri,
             limit=limit,
             extra=extra,

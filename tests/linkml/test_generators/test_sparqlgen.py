@@ -578,3 +578,60 @@ def test_sparqlgen_prefix_declared_by_the_given_schema_is_kept(tmp_path):
     assert "PREFIX m: <https://example.org/m/>" in sparql
     assert "https://example.org/other/" not in sparql
     assert "PREFIX title: <https://example.org/title/>" in sparql
+
+
+@pytest.mark.parametrize(
+    ("prefixes", "class_uri", "expected"),
+    [
+        pytest.param(
+            {"a": "https://example.org/main/", "b": "https://example.org/main/"},
+            "b:Thing",
+            "https://example.org/main/Thing",
+            id="second-name-for-an-iri",
+        ),
+        pytest.param(
+            {"b": "https://example.org/main/"},
+            "b:things/Thing",
+            "https://example.org/main/things/Thing",
+            id="local-name-sparql-refuses",
+        ),
+    ],
+)
+def test_sparqlgen_import_does_not_change_the_prefix_of_the_schema(tmp_path, prefixes, class_uri, expected):
+    """When an import gives a prefix another IRI, a class of the schema keeps the IRI its own schema declares."""
+    schema = "id: https://example.org/{name}\nname: {name}\n"
+    (tmp_path / "base.yaml").write_text(
+        schema.format(name="base") + "prefixes:\n  b: https://example.org/base/\ndefault_prefix: b\n"
+    )
+    (tmp_path / "main.yaml").write_text(
+        schema.format(name="main")
+        + "imports:\n  - ./base\nprefixes:\n"
+        + "".join(f"  {name}: {iri}\n" for name, iri in prefixes.items())
+        + f"default_prefix: b\nclasses:\n  A:\n    class_uri: {class_uri}\n"
+    )
+    query = SparqlGenerator(str(tmp_path / "main.yaml")).queries["CHECK_permitted_A"]
+
+    def reported(class_iri):
+        dataset = Dataset()
+        dataset.graph(URIRef("https://example.org/graph")).parse(
+            data=f'<https://example.org/1> a <{class_iri}> ; <https://example.org/other> "x" .', format="turtle"
+        )
+        return len(list(dataset.query(query)))
+
+    assert reported(expected) == 1
+    assert reported(expected.replace("/main/", "/base/")) == 0
+
+
+@pytest.mark.parametrize("names", [("r", "rdf"), ("rdf", "r"), ("r",)])
+def test_sparqlgen_keeps_the_rdf_prefix_when_a_schema_gives_its_iri_another_name(names):
+    """The queries use ``rdf`` and ``linkml`` themselves, so another name for the same IRI does not replace them."""
+    schema = "id: https://example.org/main\nname: main\ndefault_prefix: ex\nprefixes:\n  ex: https://example.org/\n"
+    schema += "".join(f"  {name}: http://www.w3.org/1999/02/22-rdf-syntax-ns#\n" for name in names)
+    schema += "  l: https://w3id.org/linkml/\n"
+    schema += "classes:\n  A:\n    attributes:\n      x:\n        slot_uri: r:value\n        required: true\n"
+
+    queries = SparqlGenerator(schema).queries
+
+    assert set(queries) == {"CHECK_permitted_A", "CHECK_required_A_x"}
+    for query in queries.values():
+        prepareQuery(query)
