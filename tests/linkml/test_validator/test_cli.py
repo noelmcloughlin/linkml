@@ -348,6 +348,19 @@ data_sources:
     assert result.exit_code == 0
 
 
+def test_config_data_sources_are_validated(tmp_path, cli_runner, json_data_file):
+    """Verify that invalid data in a file named only by the config file is reported"""
+
+    data_path = json_data_file({"persons": [{"id": "id:1", "nickname": "Clark"}]})
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(f"schema: {PERSONINFO_SCHEMA}\ndata_sources:\n  - {data_path}\n")
+
+    result = cli_runner.invoke(cli, ["--config", str(config_path)])
+    assert "'nickname' was unexpected" in result.output
+    assert "No issues found" not in result.output
+    assert result.exit_code == 1
+
+
 # --- tests for --allow-null-for-optional-enums  ---
 # Uses the existing personinfo.yaml schema which has:
 #   - gender slot: range=GenderType enum, required=false (optional) ← perfect for our test
