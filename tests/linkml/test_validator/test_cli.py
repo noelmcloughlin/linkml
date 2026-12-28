@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from linkml.validator.cli import cli
@@ -214,6 +215,45 @@ classes:
     assert "count: 5" in result.output
     assert "No issues found" not in result.output
     assert "[ERROR]" not in result.output
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        pytest.param('{"name": "\\ud83c\\udfb9"}', {"name": "🎹"}, id="escaped emoji"),
+        pytest.param('{\n\t"name": "foo"\n}', {"name": "foo"}, id="tabs"),
+        pytest.param('{"count": 1e3}', {"count": 1000}, id="exponent"),
+        pytest.param('\ufeff{"name": "Zoë"}', {"name": "Zoë"}, id="byte order mark"),
+    ],
+)
+def test_fix_reads_json(cli_runner, tmp_path, text, expected):
+    """--fix reads a .json file with a JSON parser."""
+
+    schema_path = tmp_path / "schema.yaml"
+    schema_path.write_text(
+        """
+id: https://example.org/test
+name: test
+prefixes:
+  linkml: https://w3id.org/linkml/
+imports:
+  - linkml:types
+classes:
+  Thing:
+    tree_root: true
+    attributes:
+      name:
+        range: string
+      count:
+        range: integer
+"""
+    )
+    data_path = tmp_path / "data.json"
+    data_path.write_text(text, encoding="utf-8")
+
+    result = cli_runner.invoke(cli, ["-s", str(schema_path), "--fix", str(data_path)])
+    assert result.exit_code == 0
+    assert yaml.safe_load(result.stdout) == expected
 
 
 def test_fix_reports_warning(cli_runner, tmp_path):

@@ -1,4 +1,5 @@
 import importlib
+import json
 import sys
 from collections import Counter
 from collections.abc import Iterable
@@ -115,8 +116,12 @@ def _normalize_and_validate(
     sv = SchemaView(schema)
     normalizer = ReferenceValidator(sv)
 
-    with open(data_path) as f:
-        input_object = yaml.safe_load(f)
+    if suffix == ".json":
+        # PyYAML misreads some valid JSON, such as an escaped emoji, and refuses a file indented with tabs
+        input_object = json.loads(Path(data_path).read_bytes())
+    else:
+        with open(data_path) as f:
+            input_object = yaml.safe_load(f)
 
     report = Report()
     output_object = normalizer.normalize(input_object, target=target_class, report=report)
