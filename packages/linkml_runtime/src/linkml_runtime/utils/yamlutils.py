@@ -3,6 +3,7 @@ import re
 import textwrap
 from collections.abc import Callable
 from copy import copy
+from decimal import Decimal
 from json import JSONDecoder
 from pprint import pformat
 from typing import Any, Union
@@ -365,6 +366,34 @@ def root_representer(dumper: yaml.Dumper, data: YAMLRoot):
     return dumper.represent_data(rval)
 
 
+def decimal_representer(dumper: yaml.Dumper, data: Decimal) -> yaml.ScalarNode:
+    """Represent a decimal as a plain YAML number.
+
+    >>> print(yaml.safe_dump([Decimal("9.99"), Decimal(9.99), Decimal("5"), Decimal("1E-7")]))
+    - 9.99
+    - 9.99
+    - 5
+    - 1.0e-7
+    <BLANKLINE>
+
+    @param dumper: data dumper
+    @param data: data to be dumped
+    @return: YAML node for the number
+    """
+    if not data.is_finite():
+        return dumper.represent_float(float(data))
+    _, digits, exponent = data.as_tuple()
+    if exponent < 0 and len(digits) > 17 and Decimal(float(data)) == data:
+        # A float needs 17 digits at most. Decimal(9.99) has 50, because it shows the small error of the float.
+        return dumper.represent_float(float(data))
+    number = str(data).lower()
+    if "e" in number and "." not in number:
+        # YAML 1.1 reads 1e-7 as text and 1.0e-7 as a number
+        number = number.replace("e", ".0e")
+    number_type = "float" if "." in number else "int"
+    return dumper.represent_scalar(f"tag:yaml.org,2002:{number_type}", number)
+
+
 def from_yaml(data: str, cls: type[YAMLRoot]) -> YAMLRoot:
     return cls(**yaml.load(data, DupCheckYamlLoader))
 
@@ -513,6 +542,7 @@ yaml.SafeDumper.add_multi_representer(extended_float, yaml.SafeDumper.represent_
 yaml.SafeDumper.add_multi_representer(str, yaml.SafeDumper.represent_str)
 yaml.SafeDumper.add_multi_representer(int, yaml.SafeDumper.represent_int)
 yaml.SafeDumper.add_multi_representer(float, yaml.SafeDumper.represent_float)
+yaml.SafeDumper.add_multi_representer(Decimal, decimal_representer)
 
 
 def as_rdf(element: YAMLRoot, contexts: CONTEXTS_PARAM_TYPE = None) -> Graph:

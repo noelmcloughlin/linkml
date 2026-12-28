@@ -1045,7 +1045,7 @@ def cli(schema: str, target: str, input: str, report_file: TextIO, output: TextI
             report_file.write(yaml_dumper.dumps(r))
         sys.exit(1)
     # TODO: https://stackoverflow.com/questions/45004464/yaml-dump-adding-unwanted-newlines-in-multiline-strings
-    output_str = yaml.dump(output_object, sort_keys=False)
+    output_str = yaml.safe_dump(output_object, sort_keys=False)
     output.write(output_str)
 
 

@@ -176,6 +176,44 @@ classes:
     assert "[ERROR]" not in result.output
 
 
+@pytest.mark.parametrize(
+    "price, expected",
+    [
+        pytest.param("9.99", "9.99", id="number"),
+        pytest.param('"9.99"', "9.99", id="text"),
+        pytest.param("5", "5", id="whole number"),
+        pytest.param("0.1", "0.1", id="equal to the minimum"),
+    ],
+)
+def test_fix_writes_decimal_as_number(cli_runner, tmp_path, price, expected):
+    """--fix writes the value of a decimal slot as a plain number."""
+
+    schema_path = tmp_path / "schema.yaml"
+    schema_path.write_text(
+        """
+id: https://example.org/test
+name: test
+prefixes:
+  linkml: https://w3id.org/linkml/
+imports:
+  - linkml:types
+classes:
+  Thing:
+    tree_root: true
+    attributes:
+      price:
+        range: decimal
+        minimum_value: 0.1
+"""
+    )
+    data_path = tmp_path / "data.yaml"
+    data_path.write_text(f"price: {price}\n")
+
+    result = cli_runner.invoke(cli, ["-s", str(schema_path), "--fix", str(data_path)])
+    assert result.exit_code == 0
+    assert result.stdout == f"price: {expected}\n\n"
+
+
 def test_fix_output_is_clean_yaml(cli_runner, tmp_path):
     """--fix stdout is valid YAML with no diagnostic pollution."""
 

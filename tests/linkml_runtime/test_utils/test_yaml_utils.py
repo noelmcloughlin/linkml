@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, ClassVar, Optional, Union
 
 import hbreader
@@ -162,6 +163,31 @@ def test_safe_dumper_handles_jsonobj_with_annotation_value() -> None:
     assert "metadata_scheme:" in dumped
     assert "tag: metadata_scheme" in dumped
     assert "value: true" in dumped
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (Decimal("9.99"), "9.99"),
+        (Decimal("52.30"), "52.30"),
+        (Decimal("-0.5"), "-0.5"),
+        (Decimal("0.123456789012345678901"), "0.123456789012345678901"),
+        (Decimal("1E-7"), "1.0e-7"),
+        (Decimal("1E+999999999"), "1.0e+999999999"),
+        (Decimal(9.99), "9.99"),
+        (Decimal(5), "5"),
+        # equal to a float of 17 digits, 1.4634881616428797e+17
+        (Decimal(146348816164287968), "146348816164287968"),
+        (Decimal("NaN"), ".nan"),
+        (Decimal("-Infinity"), "-.inf"),
+    ],
+)
+def test_safe_dumper_writes_decimal_as_number(value: Decimal, expected: str) -> None:
+    """A decimal is written as a plain number, and is a number when it is read again."""
+    dumped = yaml.safe_dump({"value": value})
+
+    assert dumped == f"value: {expected}\n"
+    assert isinstance(yaml.safe_load(dumped)["value"], int | float)
 
 
 # ---------------------------------------------------------------------------

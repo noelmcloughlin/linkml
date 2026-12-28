@@ -136,7 +136,7 @@ def _normalize_and_validate(
         click.echo(f"[ERROR] [{data_path}] {r.type}: {r.instantiates}", err=True)
 
     # Write normalized output to stdout
-    click.echo(yaml.dump(output_object, sort_keys=False))
+    click.echo(yaml.safe_dump(output_object, sort_keys=False))
 
     # Validate normalized output using the standard Validator path
     validator = Validator(sv.schema, validation_plugins=plugins, strict=exit_on_first_failure)
