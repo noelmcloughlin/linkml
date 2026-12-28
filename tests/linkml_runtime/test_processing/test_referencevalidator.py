@@ -485,6 +485,12 @@ class ReferenceValidatorTestCase(unittest.TestCase):
                         {"id1": "name1"},
                     ),
                     (
+                        {"id1": "name1", "id2": {"name": "name2"}, "id3": None},
+                        [(CollectionForm.CompactDict, CollectionForm.SimpleDict)],
+                        [],
+                        {"id1": "name1", "id2": "name2", "id3": None},
+                    ),
+                    (
                         [obj_simple],
                         [(CollectionForm.List, CollectionForm.SimpleDict)],
                         [],

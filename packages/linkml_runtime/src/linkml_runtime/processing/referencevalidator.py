@@ -311,6 +311,15 @@ def _simple_to_dict(obj: dict | Any, simple_value_slot_name: str) -> dict:
     return {simple_value_slot_name: obj}
 
 
+def _get_slot_value(obj: dict, slot: SlotDefinition) -> Any:
+    """Return the value that an object has for a slot, which the data can name by its alias or by its name
+
+    >>> _get_slot_value({"release_year": 1937}, SlotDefinition("release year", alias="release_year"))
+    1937
+    """
+    return obj.get(slot.alias or slot.name, obj.get(slot.name))
+
+
 @dataclass
 class ReferenceValidator:
     """
@@ -679,9 +688,11 @@ class ReferenceValidator:
         new_normalized_object = {}
         simplified = False
         for k, v in normalized_object.items():
-            if isinstance(v, dict):
+            if self._is_simple_dict_entry(k, v, parent_slot):
+                new_normalized_object[k] = v
+            else:
                 v_as_simple = self.normalize_slot_value(
-                    v.get(simple_dict_value_slot.name), simple_dict_value_slot, report
+                    _get_slot_value(v, simple_dict_value_slot), simple_dict_value_slot, report
                 )
                 new_normalized_object[k] = v_as_simple
                 simplified = True
@@ -699,6 +710,35 @@ class ReferenceValidator:
                 CollectionForm.SimpleDict,
             )
         return normalized_object
+
+    def _is_simple_dict_entry(self, key: Any, entry: Any, parent_slot: SlotDefinition) -> bool:
+        """
+        Return True if a dictionary entry already has the SimpleDict form, `key: value`.
+
+        In the longer form, `key: {slot: value}`, the entry is an object of the range class. If the value is an
+        object too, both forms are dictionaries. The entry then has the longer form only if it holds nothing but
+        its own key and, in the value slot, an object or a list.
+
+        :param key: key of the entry
+        :param entry: what the dictionary holds for the key
+        :param parent_slot: slot that holds the dictionary
+        :return: True if the entry is the value itself
+        """
+        if not isinstance(entry, dict):
+            return True
+        value_slot = self._slot_as_simple_dict_value_slot(parent_slot)
+        if not value_slot.inlined or not isinstance(self._slot_range_element(value_slot), ClassDefinition):
+            # The value is a number, a text or a reference, and never a dictionary
+            return False
+        range_class = self._slot_range_element(parent_slot)
+        slot_names = {name for slot in range_class.attributes.values() for name in (slot.name, slot.alias) if name}
+        own_key = _get_slot_value(entry, self._identifier_slot(range_class))
+        value = _get_slot_value(entry, value_slot)
+        return (
+            not entry.keys() <= slot_names
+            or (own_key is not None and str(own_key) != str(key))
+            or (value is not None and not isinstance(value, dict | list))
+        )
 
     def normalize_instance(self, input_object: Any, parent_slot: SlotDefinition, report: Report) -> Any:
         range_element = self._slot_range_element(parent_slot)
