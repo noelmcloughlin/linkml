@@ -138,6 +138,32 @@ metamodel class. The error message lists the names that can be excluded.
 ``--ontology-uri-suffix`` (``.owl.ttl`` by default) appended. Use ``--ontology-uri-suffix ""``
 to make the two the same.
 
+Domains and ranges
+^^^^^^^^^^^^^^^^^^
+
+The restrictions of a class state which slots the class uses. By default a property has an
+``rdfs:domain`` only if its slot is declared at the top level with a ``domain``, and an
+``rdfs:range`` only if its slot is declared at the top level with a ``range``. A tool that does
+not interpret restrictions, such as a graph browser or a data catalogue, then finds classes and
+properties that nothing connects. ``--add-domain-and-range-axioms`` states a domain and a range
+for every property that a class uses:
+
+.. code-block:: bash
+
+   gen-owl --add-domain-and-range-axioms my_schema.yaml
+
+* The domain is the class that uses the slot. If several classes use it, the domain is their
+  union, because several ``rdfs:domain`` axioms would mean the intersection. A class that
+  inherits the slot is not named.
+* The range is the class, the enum or the type that the slot has in the schema, or a union if
+  classes give it different ones. Constraints such as a pattern stay in the restrictions. There
+  is no range if the values can be both objects and literals, or if the type is one whose values
+  are IRIs.
+* A domain or a range that the schema states is kept, and the restrictions do not change.
+
+A domain holds wherever the property is used. If other schemas import yours and use its slots in
+classes of their own, generate the OWL from the schema that imports all of them.
+
 Enums and PermissibleValues
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

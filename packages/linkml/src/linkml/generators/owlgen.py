@@ -221,6 +221,18 @@ class OwlSchemaGenerator(Generator):
        A warning is emitted when there is only one child (covering axiom degenerates to equivalence
        Parent ≡ Child).  Use this flag to suppress covering axioms entirely if equivalence is undesired."""
 
+    add_domain_and_range_axioms: bool = False
+    """If True, give every property that a class uses an ``rdfs:domain`` and an ``rdfs:range``.
+
+    By default only a top-level slot that declares ``domain`` gets an ``rdfs:domain``, and which
+    class uses a slot is stated in the restrictions of the class. This option states it on the
+    property too, for tools that do not interpret restrictions. The domain is the class that
+    uses the slot, or the union of the classes if there are several. A domain or a range that
+    the output already has is kept, and the restrictions do not change.
+
+    A domain holds for every use of the property, so the schema has to be complete: a class of
+    another schema that uses the slot is not in the domain."""
+
     @staticmethod
     def _present(values: Iterable[_T | None]) -> list[_T]:
         """Return only the non-null values from *values* while preserving order."""
@@ -496,6 +508,8 @@ class OwlSchemaGenerator(Generator):
                 self.add_slot(a, attribute=True)
         for slot in sv.all_slots(imports=mergeimports, attributes=False).values():
             self.add_slot(slot, attribute=False)
+        if self.add_domain_and_range_axioms:
+            self._add_domains_and_ranges()
         for typ in sv.all_types(imports=mergeimports).values():
             # Type constraints are inherited, so emit the effective type rather
             # than the asserted definition from the schema.
@@ -707,9 +721,7 @@ class OwlSchemaGenerator(Generator):
             if cls_uri != mapped_uri:
                 p = OWL.equivalentClass if self.assert_equivalent_classes else SKOS.exactMatch
                 self.graph.add((URIRef(cls_uri), p, URIRef(mapped_uri)))
-        subject_expr = URIRef(cls_uri)
-        if self.mixins_as_expressions and cls.mixin:
-            subject_expr = self._some_values_from(self._metaslot_uri("mixins"), subject_expr)
+        subject_expr = self._subject_expression(cls)
         # type designator yield GCI rules
         # E.g. if C has a type designator slot t,
         # then create an axiom: (t some C) subClassOf C.
@@ -1288,6 +1300,99 @@ class OwlSchemaGenerator(Generator):
                 self.graph.add((slot_uri, RDF.type, uri))
 
         self._add_super_properties(slot, slot_uri)
+
+    def _add_domains_and_ranges(self) -> None:
+        """Emit the domain and the range that the classes give to each property they use.
+
+        Several ``rdfs:domain`` axioms would mean the intersection of the classes, so a property
+        gets one, with a union if several classes use the slot. The range includes the ranges
+        that subclasses state in ``slot_usage``. A super-property holds wherever its sub-property
+        does, so its domain and range include those of its sub-properties.
+
+        An annotation property is left out, because its domain cannot be a union (OWL 2 §10.2.3).
+        """
+        sv, graph = self.schemaview, self.graph
+        classes: defaultdict[URIRef, set[str]] = defaultdict(set)
+        ranges: defaultdict[URIRef, set[str | None]] = defaultdict(set)
+        for cls in sv.all_classes(imports=self.mergeimports).values():
+            for slot in [*filter(None, map(sv.get_slot, cls.slots)), *cls.attributes.values()]:
+                if self.is_annotation_property(slot):
+                    continue
+                prop = self._prop_uri(slot)
+                classes[prop].add(cls.name)
+                for name in sv.class_descendants(cls.name):
+                    if name == cls.name or slot.name in sv.get_class(name).slot_usage:
+                        ranges[prop] |= self._range_names(sv.induced_slot(slot.name, name))
+        for prop in sorted(classes):
+            roles = self._PROPERTY_ROLES.intersection(graph.objects(prop, RDF.type))
+            if not roles:
+                continue  # the property is declared in the ontology of an imported schema
+            sub_props = classes.keys() & set(graph.transitive_subjects(RDFS.subPropertyOf, prop))
+            if (prop, RDFS.domain, None) not in graph:
+                names = self._without_descendants(set().union(*(classes[p] for p in sub_props)))
+                domain = self._union_of([self._subject_expression(sv.get_class(name)) for name in names])
+                graph.add((prop, RDFS.domain, domain))
+            if (prop, RDFS.range, None) not in graph:
+                range_expr = self._named_range(set().union(*(ranges[p] for p in sub_props)), roles)
+                if range_expr:
+                    graph.add((prop, RDFS.range, range_expr))
+
+    @staticmethod
+    def _range_names(slot: SlotDefinition) -> set[str | None]:
+        """Return the names in the range of an induced *slot*, with ``None`` for a part that is not a name."""
+        choices = [*slot.any_of, *slot.exactly_one_of]
+        if choices:
+            return {choice.range for choice in choices}
+        return {None if slot.all_of or slot.range_expression else slot.range}
+
+    def _named_range(self, names: set[str | None], roles: frozenset[URIRef]) -> OWL_EXPRESSION | None:
+        """Return the range that *names* give a property with *roles*, a union if there are several.
+
+        Constraints such as a pattern stay in the restrictions of the class. The result is ``None``
+        if a part of the range has no name, or if OWL has no range for the names: IRI types have no
+        datatype, and one property cannot have both classes and datatypes as values.
+        """
+        sv = self.schemaview
+        if None in names:
+            return None
+        types = set() if self.type_objects else names & sv.all_types().keys()
+        if types and types != names or any(map(self._type_values_are_nodes, types)):
+            return None
+        if roles != {OWL.DatatypeProperty if types else OWL.ObjectProperty}:
+            return None
+        uris = sorted({self._element_uri(name) for name in self._without_descendants(names)})
+        return self._union_of(uris, owl_types={RDFS.Literal} if types else None)
+
+    def _element_uri(self, name: str) -> URIRef:
+        """Return the IRI of the type, the enum or the class called *name*."""
+        sv = self.schemaview
+        if name in sv.all_types():
+            return self._type_uri(name)
+        if name in sv.all_enums():
+            return self._enum_uri(name)
+        return self._class_uri(name)
+
+    def _without_descendants(self, names: Iterable[str]) -> list[str]:
+        """Return the sorted *names* of classes, enums or types without those with an ancestor among them."""
+        sv, names = self.schemaview, set(names)
+        # With ``mixins_as_expressions`` an element is not a subclass of its mixins.
+        mixins = not self.mixins_as_expressions
+
+        def ancestors(name: str) -> list[str]:
+            if name in sv.all_types():
+                return sv.type_ancestors(name, reflexive=False)
+            if name in sv.all_enums():
+                return sv.enum_ancestors(name, mixins=mixins, reflexive=False)
+            return sv.class_ancestors(name, mixins=mixins, reflexive=False)
+
+        return sorted(name for name in names if names.isdisjoint(ancestors(name)))
+
+    def _subject_expression(self, cls: ClassDefinition) -> OWL_EXPRESSION:
+        """Return what the axioms of *cls* are about: its IRI, or the classes that have it as a mixin."""
+        cls_uri = self._class_uri(cls.name)
+        if self.mixins_as_expressions and cls.mixin:
+            return self._some_values_from(self._metaslot_uri("mixins"), cls_uri)
+        return cls_uri
 
     def _add_super_properties(self, slot: SlotDefinition, slot_uri: URIRef) -> None:
         """Emit the ``is_a`` parent and the mixins of *slot* as its super-properties.
@@ -2079,6 +2184,16 @@ class OwlSchemaGenerator(Generator):
         "By default such axioms are emitted for every abstract class that has direct is_a children. "
         "Note: an info message is logged for abstract classes with zero children (no axiom); "
         "a warning is emitted for one child (equivalence)."
+    ),
+)
+@click.option(
+    "--add-domain-and-range-axioms/--no-add-domain-and-range-axioms",
+    default=False,
+    show_default=True,
+    help=(
+        "If true, give every property that a class uses an rdfs:domain and an rdfs:range, for tools that do "
+        "not interpret restrictions. The domain is the class that uses the slot, or the union of the classes "
+        "if there are several. The restrictions do not change."
     ),
 )
 @click.option(
