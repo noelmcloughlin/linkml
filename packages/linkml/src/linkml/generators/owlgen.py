@@ -1315,7 +1315,10 @@ class OwlSchemaGenerator(Generator):
         classes: defaultdict[URIRef, set[str]] = defaultdict(set)
         ranges: defaultdict[URIRef, set[str | None]] = defaultdict(set)
         for cls in sv.all_classes(imports=self.mergeimports).values():
-            for slot in [*filter(None, map(sv.get_slot, cls.slots)), *cls.attributes.values()]:
+            # A class also uses a slot that it refines in ``slot_usage`` without having it.
+            names = [*cls.slots, *(name for name in cls.slot_usage if name not in sv.class_slots(cls.name))]
+            slots = [sv.get_slot(name, attributes=False) for name in names]
+            for slot in [*filter(None, slots), *cls.attributes.values()]:
                 if self.is_annotation_property(slot):
                     continue
                 prop = self._prop_uri(slot)

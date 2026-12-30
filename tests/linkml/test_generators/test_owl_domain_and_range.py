@@ -36,6 +36,7 @@ slots:
   measure: {}
   amount: {is_a: measure, range: integer}
   kind: {}
+  noted: {}
   unused: {}
   remark: {implements: [owl:AnnotationProperty]}
 classes:
@@ -50,7 +51,7 @@ classes:
   Customer:
     is_a: Thing
     mixins: [Tracked]
-    slots: [shared, related_to, measure]
+    slots: [shared, related_to, measure, noted]
     slot_usage:
       related_to: {range: Thing}
     attributes:
@@ -80,6 +81,9 @@ classes:
     slot_usage:
       placed_by: {required: true}
   Size: {}
+  Visit:
+    slot_usage:
+      noted: {range: integer, required: true}
 types:
   OrderNumber: {typeof: string, pattern: "^O[0-9]+$"}
 enums:
@@ -118,6 +122,12 @@ def _names(graph: Graph, prop: str, predicate: URIRef) -> set[str]:
         pytest.param("size", {"Customer", "Order"}, set(), id="attributes of one name and two kinds"),
         pytest.param("refined", {"Order"}, {"xsd:decimal"}, id="range from slot_usage"),
         pytest.param("shared", {"Customer", "Order"}, {"Customer"}, id="two classes"),
+        pytest.param(
+            "noted",
+            {"Customer", "Visit"},
+            {"xsd:string", "xsd:integer"},
+            id="a class that refines a slot without having it",
+        ),
         pytest.param("inherited", {"Thing"}, {"xsd:integer"}, id="a class that inherits the slot is left out"),
         pytest.param("mixed_in", {"Tracked"}, {"xsd:string"}, id="mixin"),
         pytest.param("declared", {"Thing"}, {"xsd:integer"}, id="a declared domain is kept"),
